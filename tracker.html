@@ -1,0 +1,1121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live Satellite Tracker — 3D Globe</title>
+<style>
+  :root {
+    --bg: #0a0a12;
+    --panel: rgba(10, 15, 25, 0.92);
+    --accent: #4fc3f7;
+    --text: #e0e0e0;
+    --border: rgba(79, 195, 247, 0.3);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #000;
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    overflow: hidden;
+    height: 100vh;
+  }
+  #canvas-container { position: fixed; inset: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  .panel {
+    position: fixed;
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    font-size: 13px;
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+    z-index: 10;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+  }
+  #controls {
+    top: 16px; left: 70px;
+    width: 280px;
+    transition: transform 0.25s ease, opacity 0.25s ease;
+  }
+  #controls.hidden {
+    transform: translateX(-120%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  #toggle-controls {
+    position: fixed;
+    top: 16px;
+    left: 16px;
+    z-index: 20;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+    background: rgba(10, 15, 25, 0.9);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+  }
+  #info {
+    top: 16px; right: 16px;
+    width: 320px;
+    display: none;
+    transition: transform 0.25s ease;
+  }
+  #info.visible { display: block; }
+  #info.hidden-mobile { transform: translateX(120%); }
+
+  /* Mobile-friendly */
+  @media (max-width: 768px) {
+    #controls {
+      top: auto;
+      bottom: 70px;
+      left: 8px;
+      right: 8px;
+      width: auto;
+      max-height: 50vh;
+      font-size: 14px;
+    }
+    #controls.hidden {
+      transform: translateY(120%);
+    }
+    #info {
+      top: auto;
+      bottom: 70px;
+      left: 8px;
+      right: 8px;
+      width: auto;
+      max-height: 55vh;
+    }
+    #stats {
+      bottom: 8px;
+      left: 8px;
+      right: 8px;
+      transform: none;
+      font-size: 11px;
+      padding: 6px 12px;
+    }
+    #toggle-controls {
+      top: auto;
+      bottom: 16px;
+      left: 16px;
+    }
+    button, input[type="text"] {
+      padding: 10px 12px;
+      font-size: 15px;
+      min-height: 44px;
+    }
+    h1 { font-size: 16px; }
+    h2 { font-size: 15px; }
+    label { font-size: 14px; margin: 6px 0; }
+    .detail-row { font-size: 14px; }
+  }
+  @media (max-width: 480px) {
+    #controls, #info {
+      max-height: 45vh;
+      padding: 12px;
+    }
+  }
+  #stats {
+    bottom: 16px; left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+    padding: 8px 20px;
+    font-size: 12px;
+    color: #aaa;
+  }
+  h1 { font-size: 18px; margin-bottom: 8px; color: var(--accent); }
+  h2 { font-size: 14px; margin: 12px 0 6px; color: #81d4fa; }
+  label { display: flex; align-items: center; gap: 8px; margin: 4px 0; cursor: pointer; }
+  input[type="checkbox"] { accent-color: var(--accent); }
+  button, select, input[type="text"] {
+    background: rgba(255,255,255,0.08);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    margin: 4px 0;
+    width: 100%;
+  }
+  button { cursor: pointer; transition: background 0.15s; }
+  button:hover { background: rgba(79,195,247,0.2); }
+  button.primary { background: #0288d1; border-color: #0288d1; }
+  button.primary:hover { background: #039be5; }
+  .sat-name { font-size: 16px; font-weight: 600; color: #fff; margin-bottom: 4px; }
+  .sat-meta { color: #aaa; font-size: 12px; margin-bottom: 10px; }
+  .detail-row { display: flex; justify-content: space-between; margin: 3px 0; padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
+  .detail-row span:first-child { color: #90caf9; }
+  #search { margin-bottom: 8px; }
+  #loading {
+    position: fixed; inset: 0; background: #000; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; z-index: 100; transition: opacity 0.4s;
+  }
+  #loading.hidden { opacity: 0; pointer-events: none; }
+  .spinner {
+    width: 48px; height: 48px; border: 3px solid rgba(79,195,247,0.2);
+    border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  /* Desktop widget mode: only the globe and satellites, see-through background */
+  body.widget { background: transparent; }
+  body.widget #controls, body.widget #info, body.widget #stats,
+  body.widget #toggle-controls, body.widget #loading { display: none !important; }
+  /* No scrollbars on the panels (you can still scroll with the mouse wheel) */
+  .panel { overflow-x: hidden; scrollbar-width: none; }
+  .panel::-webkit-scrollbar { display: none; }
+  /* Speed buttons share the row evenly so none get cut off */
+  #speed-row button { flex: 1 1 0; min-width: 0; padding: 6px 0; }
+  #time-display { font-variant-numeric: tabular-nums; margin: 8px 0; color: #b0bec5; }
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="spinner"></div>
+  <p style="margin-top:16px; color:#4fc3f7;">Loading orbital data & globe…</p>
+  <p id="load-status" style="margin-top:8px; font-size:12px; color:#888;">Fetching stations…</p>
+</div>
+
+<div id="toggle-controls" title="Toggle Tracker Panel">☰</div>
+
+<div id="canvas-container"></div>
+
+<div id="controls" class="panel">
+  <h1>Live Satellite Tracker</h1>
+  <div id="time-display">UTC: —</div>
+  <div id="speed-row" style="display:flex; gap:6px; margin-bottom:8px;">
+    <button id="btn-pause">Pause</button>
+    <button id="btn-1x">1×</button>
+    <button id="btn-10x">10×</button>
+    <button id="btn-60x">60×</button>
+    <button id="btn-600x">600×</button>
+  </div>
+  <input type="text" id="search" placeholder="Search name or NORAD ID…" />
+  <h2>Constellations / Groups</h2>
+  <div id="group-toggles"></div>
+  <button id="btn-load-starlink" class="primary" style="margin-top:10px;">Load Starlink (~11k)</button>
+  <button id="btn-load-active" style="margin-top:4px;">Load All Active (heavy)</button>
+  <div id="widget-options" style="display:none;">
+    <h2>Desktop Widget</h2>
+    <button id="btn-widget" class="primary">Switch to Desktop Widget</button>
+    <label><input type="checkbox" id="chk-start-widget"> Start in widget mode next time</label>
+  </div>
+  <p style="margin-top:12px; font-size:11px; color:#666; line-height:1.4;">
+    Positions computed in-browser with SGP4 from CelesTrak GP data (via GitHub mirror). Approximate only — not for navigation or collision avoidance.
+  </p>
+</div>
+
+<div id="info" class="panel">
+  <div class="sat-name" id="sat-name">—</div>
+  <div class="sat-meta" id="sat-meta">—</div>
+  <div id="sat-details"></div>
+  <button id="btn-follow" style="margin-top:10px;">Follow Camera</button>
+  <button id="btn-orbit" style="margin-top:4px;">Toggle Orbit Path</button>
+  <button id="btn-close-info" style="margin-top:4px;">Close</button>
+</div>
+
+<div id="stats" class="panel">
+  <span id="sat-count">0 satellites</span> · <span id="fps">— fps</span><span id="imagery-credit" style="display:none"> · Imagery © Esri, Maxar, Earthstar Geographics</span>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+    "satellite.js": "https://cdn.jsdelivr.net/npm/satellite.js@7.2.0/dist/index.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import * as satellite from 'satellite.js';
+
+// ----- App / widget mode -----
+// The desktop app gives the page a "trackerApp" helper (see preload.js).
+// In a normal web browser it doesn't exist, so the page still works on the website.
+const bridge = window.trackerApp || null;
+const IS_WIDGET = new URLSearchParams(location.search).get('mode') === 'widget';
+const saved = bridge ? bridge.getSettings() : {};
+if (IS_WIDGET) document.body.classList.add('widget');
+
+// ----- Widget color themes -----
+const THEMES = {
+  default:   { mode: 0, atmo: [0.3, 0.6, 1.0], grid: null },
+  matrix:    { mode: 1, dark: [0.0, 0.02, 0.0], light: [0.25, 1.0, 0.4], gamma: 1.2,
+               edge: [0.3, 1.0, 0.45], edgeStrength: 1.0, scan: 0.0, lift: 0.18,
+               atmo: [0.1, 1.0, 0.3], grid: 0x00ff41, gridOpacity: 0.16,
+               sats: [0x00ff41, 0x7dff9a, 0x00c832, 0xb8ffc8] },
+  cyberpunk: { mode: 1, dark: [0.07, 0.0, 0.16], light: [0.0, 0.8, 1.0], gamma: 1.7,
+               edge: [1.0, 0.15, 0.8], edgeStrength: 1.3, scan: 0.0, lift: 0.22,
+               atmo: [1.0, 0.1, 0.75], grid: 0x00f0ff, gridOpacity: 0.13,
+               sats: [0xff2bd6, 0x00f0ff, 0xfcee0a, 0xa45bff] },
+  retro:     { mode: 1, dark: [0.07, 0.025, 0.0], light: [1.0, 0.68, 0.18], gamma: 1.0,
+               edge: [1.0, 0.85, 0.45], edgeStrength: 0.7, scan: 0.4, lift: 0.15,
+               atmo: [1.0, 0.5, 0.08], grid: 0xffb000, gridOpacity: 0.2,
+               sats: [0xffb000, 0xffd480, 0xff7a00, 0xfff0c0] },
+};
+let currentTheme = 'default';
+const themeUniforms = {
+  uMode: { value: 0 }, uDark: { value: new THREE.Color() }, uLight: { value: new THREE.Color() },
+  uGamma: { value: 1 }, uEdge: { value: new THREE.Color() }, uEdgeStrength: { value: 0 },
+  uScan: { value: 0 }, uLift: { value: 0 },
+};
+let gridLines = null;
+
+// Teach a globe material to recolor itself for the current theme
+function themeMaterial(mat, waterTex) {
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, themeUniforms);
+    if (waterTex) shader.uniforms.uWater = { value: waterTex };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uMode; uniform vec3 uDark; uniform vec3 uLight; uniform float uGamma;
+        uniform vec3 uEdge; uniform float uEdgeStrength; uniform float uScan; uniform float uLift;
+        ${waterTex ? 'uniform sampler2D uWater;' : ''}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec3 themeGlow = vec3(0.0);
+        if (uMode > 0.5) {
+          float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          diffuseColor.rgb = mix(uDark, uLight, pow(clamp(lum * 1.5, 0.0, 1.0), uGamma));
+          ${waterTex ? `
+          vec2 px = vec2(1.5 / 4096.0, 1.5 / 2048.0);
+          float w0 = texture2D(uWater, vMapUv).r;
+          float edge = abs(texture2D(uWater, vMapUv + vec2(px.x, 0.0)).r - w0)
+                     + abs(texture2D(uWater, vMapUv - vec2(px.x, 0.0)).r - w0)
+                     + abs(texture2D(uWater, vMapUv + vec2(0.0, px.y)).r - w0)
+                     + abs(texture2D(uWater, vMapUv - vec2(0.0, px.y)).r - w0);
+          themeGlow = uEdge * clamp(edge, 0.0, 1.0) * uEdgeStrength;` : ''}
+          themeGlow += diffuseColor.rgb * uLift;
+        }`)
+      .replace('#include <opaque_fragment>', `outgoingLight += themeGlow;
+        if (uMode > 0.5) outgoingLight *= 1.0 - uScan * step(1.5, mod(gl_FragCoord.y, 3.0));
+        #include <opaque_fragment>`);
+  };
+  mat.customProgramCacheKey = () => (waterTex ? 'themed-earth' : 'themed-tile');
+}
+
+function themeSatColor(groupId, baseColor) {
+  const t = THEMES[currentTheme];
+  if (!t.sats) return baseColor;
+  const ids = [...DEFAULT_GROUPS, ...EXTRA_GROUPS].map(g => g.id);
+  return t.sats[Math.max(0, ids.indexOf(groupId)) % t.sats.length];
+}
+
+function applyTheme(name) {
+  currentTheme = THEMES[name] ? name : 'default';
+  const t = THEMES[currentTheme];
+  themeUniforms.uMode.value = t.mode;
+  if (t.mode) {
+    themeUniforms.uDark.value.setRGB(...t.dark);
+    themeUniforms.uLight.value.setRGB(...t.light);
+    themeUniforms.uGamma.value = t.gamma;
+    themeUniforms.uEdge.value.setRGB(...t.edge);
+    themeUniforms.uEdgeStrength.value = t.edgeStrength;
+    themeUniforms.uScan.value = t.scan;
+    themeUniforms.uLift.value = t.lift;
+  }
+  if (atmosphere) atmosphere.material.uniforms.uAtmo.value.setRGB(...t.atmo);
+  if (gridLines) {
+    gridLines.visible = !!t.grid;
+    if (t.grid) { gridLines.material.color.set(t.grid); gridLines.material.opacity = t.gridOpacity; }
+  }
+  // recolor satellites
+  for (const id in groupMeshes) {
+    const pts = groupMeshes[id];
+    const c = new THREE.Color(themeSatColor(id, pts.userData.baseColor));
+    const attr = pts.geometry.attributes.color;
+    for (let i = 0; i < attr.count; i++) attr.setXYZ(i, c.r, c.g, c.b);
+    attr.needsUpdate = true;
+  }
+}
+
+function makeGrid() {
+  const pts = [], r = EARTH_RADIUS * 1.003;
+  const toV = (lat, lon) => {
+    const la = lat * Math.PI / 180, lo = lon * Math.PI / 180;
+    return [r * Math.cos(la) * Math.cos(lo), r * Math.sin(la), -r * Math.cos(la) * Math.sin(lo)];
+  };
+  for (let lat = -75; lat <= 75; lat += 15)
+    for (let lon = -180; lon < 180; lon += 3) pts.push(...toV(lat, lon), ...toV(lat, lon + 3));
+  for (let lon = -180; lon < 180; lon += 15)
+    for (let lat = -90; lat < 90; lat += 3) pts.push(...toV(lat, lon), ...toV(lat + 3, lon));
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.15, depthWrite: false }));
+  lines.visible = false;
+  return lines;
+}
+
+const EARTH_RADIUS_KM = 6371;
+const EARTH_RADIUS = 100; // visual units
+const SCALE = EARTH_RADIUS / EARTH_RADIUS_KM;
+
+// Groups to load by default (not too heavy)
+const DEFAULT_GROUPS = [
+  { id: 'stations', label: 'Space Stations', color: 0xff4444 },
+  { id: 'visual', label: '100 Brightest', color: 0xffee58 },
+  { id: 'gps-ops', label: 'GPS', color: 0x66bb6a },
+  { id: 'galileo', label: 'Galileo', color: 0x42a5f5 },
+  { id: 'glo-ops', label: 'GLONASS', color: 0xab47bc },
+  { id: 'beidou', label: 'BeiDou', color: 0xff7043 },
+  { id: 'weather', label: 'Weather', color: 0x26c6da },
+  { id: 'science', label: 'Science', color: 0x8d6e63 },
+  { id: 'last-30-days', label: 'Recent Launches', color: 0xec407a },
+];
+
+const EXTRA_GROUPS = [
+  { id: 'starlink', label: 'Starlink', color: 0xff9800 },
+  { id: 'active', label: 'All Active', color: 0x90a4ae },
+];
+
+let scene, camera, renderer, controls, earth, atmosphere;
+let satellites = []; // { satrec, name, norad, group, color, meshIndex, pointsGroup }
+let groupMeshes = {}; // id -> THREE.Points
+let selectedSat = null;
+let orbitLine = null;
+let following = false;
+let timeMultiplier = saved.speed || 1;
+let paused = !!saved.paused;
+let currentTime = new Date();
+let lastFrame = performance.now();
+let fps = 60;
+
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const mouse = new THREE.Vector2();
+
+function init() {
+  const container = document.getElementById('canvas-container');
+  scene = new THREE.Scene();
+  scene.background = IS_WIDGET ? null : new THREE.Color(0x000008); // widget: see-through
+
+  camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 2000);
+  camera.position.set(0, 80, 280);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setClearColor(0x000000, 0);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  container.appendChild(renderer.domElement);
+
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.05;
+  controls.minDistance = EARTH_RADIUS + 0.5; // closest zoom: about 30 km above the ground
+  controls.maxDistance = 3000;
+  controls.target.set(0, 0, 0);
+  // Put the camera back where you left it last time
+  if (saved.view && saved.view.position && saved.view.target) {
+    camera.position.fromArray(saved.view.position);
+    controls.target.fromArray(saved.view.target);
+  }
+  if (IS_WIDGET) {
+    controls.enabled = false; // the widget globe stays still; only the satellites move
+  } else {
+    controls.addEventListener('end', saveView); // remember the view after you move it
+  }
+
+  // Lighting
+  const ambient = new THREE.AmbientLight(0x404060, 0.4);
+  scene.add(ambient);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(200, 100, 150);
+  scene.add(sun);
+  const fill = new THREE.DirectionalLight(0x4466aa, 0.3);
+  fill.position.set(-100, -50, -100);
+  scene.add(fill);
+
+  // Earth
+  const earthGeo = new THREE.SphereGeometry(EARTH_RADIUS, 128, 128);
+  const loader = new THREE.TextureLoader();
+  const waterTex = loader.load('https://unpkg.com/three-globe@2.31.1/example/img/earth-water.png');
+  const earthMat = new THREE.MeshPhongMaterial({
+    map: loader.load('https://unpkg.com/three-globe@2.31.1/example/img/earth-blue-marble.jpg'),
+    bumpMap: loader.load('https://unpkg.com/three-globe@2.31.1/example/img/earth-topology.png'),
+    bumpScale: 1.5,
+    specularMap: waterTex,
+    specular: new THREE.Color(0x333333),
+    shininess: 15,
+  });
+  themeMaterial(earthMat, waterTex);
+  earth = new THREE.Mesh(earthGeo, earthMat);
+  scene.add(earth);
+  gridLines = makeGrid();
+  scene.add(gridLines);
+  scene.add(tileGroup);
+
+  // Atmosphere
+  const atmoGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.04, 64, 64);
+  const atmoMat = new THREE.ShaderMaterial({
+    uniforms: { uAtmo: { value: new THREE.Color(0.3, 0.6, 1.0) } },
+    vertexShader: `
+      varying vec3 vNormal;
+      void main() {
+        vNormal = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vNormal;
+      uniform vec3 uAtmo;
+      void main() {
+        float intensity = pow(0.7 - dot(vNormal, vec3(0, 0, 1.0)), 2.0);
+        gl_FragColor = vec4(uAtmo, 1.0) * intensity;
+      }
+    `,
+    blending: THREE.AdditiveBlending,
+    side: THREE.BackSide,
+    transparent: true,
+  });
+  atmosphere = new THREE.Mesh(atmoGeo, atmoMat);
+  scene.add(atmosphere);
+
+  // Stars
+  const starGeo = new THREE.BufferGeometry();
+  const starCount = 4000;
+  const starPos = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const r = 600 + Math.random() * 400;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    starPos[i*3] = r * Math.sin(phi) * Math.cos(theta);
+    starPos[i*3+1] = r * Math.sin(phi) * Math.sin(theta);
+    starPos[i*3+2] = r * Math.cos(phi);
+  }
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.8, sizeAttenuation: true });
+  if (!IS_WIDGET) scene.add(new THREE.Points(starGeo, starMat)); // no stars in the widget
+
+  // UI setup
+  setupUI();
+  loadDefaultGroups();
+
+  window.addEventListener('resize', onResize);
+  if (IS_WIDGET) { setupWidget(); applyTheme(saved.theme || 'default'); }
+  renderer.domElement.addEventListener('pointerdown', onPointerDown);
+  renderer.domElement.addEventListener('pointermove', onPointerMove);
+
+  animate();
+}
+
+function setupUI() {
+  const toggles = document.getElementById('group-toggles');
+  [...DEFAULT_GROUPS, ...EXTRA_GROUPS].forEach(g => {
+    const label = document.createElement('label');
+    const isExtra = EXTRA_GROUPS.some(x => x.id === g.id);
+    label.innerHTML = `<input type="checkbox" data-group="${g.id}" ${isExtra ? '' : 'checked'}> <span class="legend-dot" style="background:#${g.color.toString(16).padStart(6,'0')}"></span>${g.label}`;
+    toggles.appendChild(label);
+  });
+  toggles.addEventListener('change', e => {
+    if (e.target.dataset.group) {
+      const id = e.target.dataset.group;
+      const extra = EXTRA_GROUPS.find(x => x.id === id);
+      if (extra) setExtraGroup(id, e.target.checked);
+      else if (groupMeshes[id]) groupMeshes[id].visible = e.target.checked;
+    }
+  });
+
+  // Quick hide/show for tracker panel
+  const toggleBtn = document.getElementById('toggle-controls');
+  const controlsPanel = document.getElementById('controls');
+  toggleBtn.addEventListener('click', () => {
+    controlsPanel.classList.toggle('hidden');
+    toggleBtn.textContent = controlsPanel.classList.contains('hidden') ? '☰' : '✕';
+  });
+  // Also add a hide button inside the panel for convenience
+  const hideBtn = document.createElement('button');
+  hideBtn.textContent = 'Hide Panel';
+  hideBtn.style.marginTop = '8px';
+  hideBtn.style.background = 'rgba(255,255,255,0.05)';
+  hideBtn.onclick = () => {
+    controlsPanel.classList.add('hidden');
+    toggleBtn.textContent = '☰';
+  };
+  controlsPanel.appendChild(hideBtn);
+
+  document.getElementById('btn-pause').onclick = () => setSpeed(timeMultiplier, !paused);
+  document.getElementById('btn-1x').onclick = () => setSpeed(1, false);
+  document.getElementById('btn-10x').onclick = () => setSpeed(10, false);
+  document.getElementById('btn-60x').onclick = () => setSpeed(60, false);
+  document.getElementById('btn-600x').onclick = () => setSpeed(600, false);
+  document.getElementById('btn-pause').textContent = paused ? 'Resume' : 'Pause';
+
+  // These buttons now switch Starlink / All Active on AND off
+  document.getElementById('btn-load-starlink').onclick = () => setExtraGroup('starlink', !groupMeshes.starlink);
+  document.getElementById('btn-load-active').onclick = () => setExtraGroup('active', !groupMeshes.active);
+
+  if (bridge && !IS_WIDGET) {
+    document.getElementById('widget-options').style.display = '';
+    const chk = document.getElementById('chk-start-widget');
+    chk.checked = saved.launchMode === 'widget';
+    chk.onchange = () => bridge.saveSettings({ launchMode: chk.checked ? 'widget' : 'app' });
+    document.getElementById('btn-widget').onclick = () => { saveView(); bridge.openWidget(); };
+  }
+
+  document.getElementById('search').oninput = e => searchSats(e.target.value);
+  document.getElementById('btn-close-info').onclick = () => { document.getElementById('info').classList.remove('visible'); selectedSat = null; if (orbitLine) orbitLine.visible = false; following = false; };
+  document.getElementById('btn-follow').onclick = () => { following = !following; document.getElementById('btn-follow').textContent = following ? 'Stop Following' : 'Follow Camera'; };
+  document.getElementById('btn-orbit').onclick = () => { if (orbitLine) orbitLine.visible = !orbitLine.visible; };
+}
+
+async function loadDefaultGroups() {
+  const status = document.getElementById('load-status');
+  for (const g of DEFAULT_GROUPS) {
+    status.textContent = `Fetching ${g.label}…`;
+    await loadGroup(g.id, g.color, false);
+  }
+  document.getElementById('loading').classList.add('hidden');
+  updateCount();
+  // Turn Starlink / All Active back on if they were on last time
+  if (saved.starlink) setExtraGroup('starlink', true, false);
+  if (saved.active) setExtraGroup('active', true, false);
+}
+
+async function loadGroup(id, color, isExtra = false) {
+  if (groupMeshes[id]) return; // already loaded
+  const url = `https://raw.githubusercontent.com/satvisorcom/satvisor-data/master/celestrak/json/${id}.json`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    const positions = [];
+    const colors = [];
+    const satList = [];
+    const c = new THREE.Color(themeSatColor(id, color));
+
+    data.forEach(omm => {
+      try {
+        const satrec = satellite.json2satrec(omm);
+        if (satrec.error) return;
+        satList.push({
+          satrec,
+          name: omm.OBJECT_NAME || 'Unknown',
+          norad: omm.NORAD_CAT_ID,
+          group: id,
+          color,
+          omm
+        });
+        positions.push(0, 0, 0);
+        colors.push(c.r, c.g, c.b);
+      } catch (e) { /* skip bad */ }
+    });
+
+    if (satList.length === 0) return;
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+      size: id === 'starlink' || id === 'active' ? 1.8 : 3.2,
+      vertexColors: true,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false
+    });
+    const points = new THREE.Points(geo, mat);
+    points.userData.group = id;
+    points.userData.baseColor = color;
+    points.userData.satellites = satList;
+    scene.add(points);
+    groupMeshes[id] = points;
+
+    // Map satellites to this points object and index
+    satList.forEach((s, i) => {
+      s.points = points;
+      s.index = i;
+      satellites.push(s);
+    });
+
+    updateCount();
+  } catch (err) {
+    console.warn('Failed to load', id, err);
+    document.getElementById('load-status').textContent = `Could not load ${id}`;
+  }
+}
+
+// ----- Starlink / All Active on-off -----
+const extraBusy = {};
+async function setExtraGroup(id, on, remember = true) {
+  const g = EXTRA_GROUPS.find(x => x.id === id);
+  if (!g || extraBusy[id]) return;
+  if (on && !groupMeshes[id]) {
+    extraBusy[id] = true;
+    refreshExtraButtons();
+    await loadGroup(id, g.color, true);
+    extraBusy[id] = false;
+  } else if (!on && groupMeshes[id]) {
+    unloadGroup(id);
+  }
+  if (remember && bridge) bridge.saveSettings({ [id]: !!groupMeshes[id] });
+  refreshExtraButtons();
+}
+
+function unloadGroup(id) {
+  const points = groupMeshes[id];
+  if (!points) return;
+  scene.remove(points);
+  points.geometry.dispose();
+  points.material.dispose();
+  delete groupMeshes[id];
+  if (selectedSat && selectedSat.group === id) document.getElementById('btn-close-info').click();
+  satellites = satellites.filter(s => s.group !== id);
+  // other groups keep their own index numbers, so nothing else needs to change
+  updateCount();
+}
+
+function refreshExtraButtons() {
+  const names = { starlink: ['Load Starlink (~11k)', 'Hide Starlink'], active: ['Load All Active (heavy)', 'Hide All Active'] };
+  for (const id of ['starlink', 'active']) {
+    const btn = document.getElementById(`btn-load-${id}`);
+    const on = !!groupMeshes[id];
+    btn.textContent = extraBusy[id] ? 'Loading…' : (on ? `${names[id][1]} (${points(id)})` : names[id][0]);
+    btn.disabled = !!extraBusy[id];
+    const box = document.querySelector(`input[data-group="${id}"]`);
+    if (box) box.checked = on;
+  }
+  function points(id) { return groupMeshes[id].userData.satellites.length.toLocaleString(); }
+}
+
+// ----- Speed and view, remembered between app and widget -----
+function setSpeed(mult, isPaused, remember = true) {
+  timeMultiplier = mult;
+  paused = isPaused;
+  const b = document.getElementById('btn-pause');
+  if (b) b.textContent = paused ? 'Resume' : 'Pause';
+  if (remember && bridge) bridge.saveSettings({ speed: timeMultiplier, paused });
+}
+
+function saveView() {
+  if (!bridge || IS_WIDGET) return;
+  bridge.saveSettings({ view: { position: camera.position.toArray(), target: controls.target.toArray() } });
+}
+
+// ----- Desktop widget controls -----
+// Right-click the globe: settings menu. Hold the middle mouse button on the globe: move the widget.
+// Clicks on the see-through area go straight to whatever is behind the widget.
+function setupWidget() {
+  const canvas = renderer.domElement;
+  const hitSphere = new THREE.Sphere(new THREE.Vector3(), EARTH_RADIUS * 1.05);
+  const ndc = new THREE.Vector2();
+  let dragging = false;
+  let ignoring = false;
+
+  function overGlobe(e) {
+    ndc.x = (e.clientX / window.innerWidth) * 2 - 1;
+    ndc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(ndc, camera);
+    return raycaster.ray.intersectsSphere(hitSphere);
+  }
+  function setIgnore(v) {
+    if (v !== ignoring) { ignoring = v; bridge && bridge.setIgnoreMouse(v); }
+  }
+
+  window.addEventListener('mousemove', e => { if (!dragging) setIgnore(!overGlobe(e)); });
+  window.addEventListener('mouseleave', () => { if (!dragging) setIgnore(true); });
+
+  canvas.addEventListener('pointerdown', e => {
+    if (e.button === 1 && overGlobe(e)) {
+      e.preventDefault();
+      dragging = true;
+      canvas.setPointerCapture(e.pointerId);
+      bridge && bridge.dragStart(e.screenX, e.screenY);
+    }
+  });
+  canvas.addEventListener('pointermove', e => { if (dragging && bridge) bridge.dragMove(e.screenX, e.screenY); });
+  canvas.addEventListener('pointerup', e => {
+    if (dragging && e.button === 1) {
+      dragging = false;
+      canvas.releasePointerCapture(e.pointerId);
+      bridge && bridge.dragEnd();
+    }
+  });
+  window.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // no auto-scroll icon
+  window.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    if (overGlobe(e) && bridge) bridge.showWidgetMenu();
+  });
+
+  // Commands from the right-click menu
+  if (bridge) bridge.onCommand(cmd => {
+    if (cmd.type === 'speed') setSpeed(cmd.speed, cmd.paused, false);
+    if (cmd.type === 'starlink') setExtraGroup('starlink', cmd.value, false);
+    if (cmd.type === 'theme') applyTheme(cmd.value);
+  });
+}
+
+function updateCount() {
+  document.getElementById('sat-count').textContent = `${satellites.length.toLocaleString()} satellites`;
+}
+
+function updateSatellites(time) {
+  const gmst = satellite.gstime(time);
+  for (const id in groupMeshes) {
+    const points = groupMeshes[id];
+    if (!points.visible) continue;
+    const posAttr = points.geometry.attributes.position;
+    const sats = points.userData.satellites;
+    for (let i = 0; i < sats.length; i++) {
+      const s = sats[i];
+      const pv = satellite.propagate(s.satrec, time);
+      if (!pv || !pv.position) {
+        posAttr.setXYZ(i, 0, 0, 0);
+        continue;
+      }
+      const ecf = satellite.eciToEcf(pv.position, gmst);
+      posAttr.setXYZ(i, ecf.x * SCALE, ecf.z * SCALE, -ecf.y * SCALE); // Y-up-ish conversion
+    }
+    posAttr.needsUpdate = true;
+  }
+
+  // Update selected details & orbit
+  if (selectedSat) {
+    updateSelectedInfo(time);
+    if (following) {
+      const pos = new THREE.Vector3();
+      selectedSat.points.geometry.attributes.position.getXYZ(selectedSat.index, pos);
+      controls.target.lerp(pos, 0.1);
+      camera.position.lerp(pos.clone().add(new THREE.Vector3(30, 20, 30)), 0.05);
+    }
+  }
+}
+
+function updateSelectedInfo(time) {
+  if (!selectedSat) return;
+  const pv = satellite.propagate(selectedSat.satrec, time);
+  if (!pv || !pv.position) return;
+  const gmst = satellite.gstime(time);
+  const geo = satellite.eciToGeodetic(pv.position, gmst);
+  const lat = satellite.degreesLat(geo.latitude);
+  const lon = satellite.degreesLong(geo.longitude);
+  const alt = geo.height;
+  const vel = pv.velocity ? Math.sqrt(pv.velocity.x**2 + pv.velocity.y**2 + pv.velocity.z**2) : 0;
+
+  const extra = selectedSat.extra || {};
+  const purpose = getPurpose(selectedSat);
+  const timeInOrbit = extra.launchDate ? formatTimeInOrbit(extra.launchDate) : '—';
+  const owner = extra.operator || (extra.country ? extra.country : '—');
+
+  const details = document.getElementById('sat-details');
+  details.innerHTML = `
+    <div class="detail-row"><span>Purpose</span><span>${purpose}</span></div>
+    <div class="detail-row"><span>Owner / Operator</span><span>${owner}</span></div>
+    <div class="detail-row"><span>Country</span><span>${extra.country || '—'}</span></div>
+    <div class="detail-row"><span>Launch Date</span><span>${extra.launchDate || '—'}</span></div>
+    <div class="detail-row"><span>Time in Orbit</span><span>${timeInOrbit}</span></div>
+    <div class="detail-row"><span>Status</span><span>${extra.status || '—'}</span></div>
+    <div class="detail-row"><span>Orbit Class</span><span>${extra.orbitClass || '—'}</span></div>
+    <div class="detail-row"><span>NORAD</span><span>${selectedSat.norad}</span></div>
+    <div class="detail-row"><span>Group</span><span>${selectedSat.group}</span></div>
+    <div class="detail-row"><span>Latitude</span><span>${lat.toFixed(2)}°</span></div>
+    <div class="detail-row"><span>Longitude</span><span>${lon.toFixed(2)}°</span></div>
+    <div class="detail-row"><span>Altitude</span><span>${alt.toFixed(1)} km</span></div>
+    <div class="detail-row"><span>Velocity</span><span>${vel.toFixed(2)} km/s</span></div>
+    <div class="detail-row"><span>Inclination</span><span>${selectedSat.omm.INCLINATION?.toFixed(2) || '—'}°</span></div>
+    <div class="detail-row"><span>Period</span><span>${(1440 / selectedSat.omm.MEAN_MOTION).toFixed(1)} min</span></div>
+    <div class="detail-row"><span>Epoch</span><span>${selectedSat.omm.EPOCH?.slice(0,16) || '—'}</span></div>
+    ${extra.apogee ? `<div class="detail-row"><span>Apogee / Perigee</span><span>${extra.apogee?.toFixed?.(0) || extra.apogee} / ${extra.perigee?.toFixed?.(0) || extra.perigee} km</span></div>` : ''}
+  `;
+}
+
+function selectSatellite(sat) {
+  selectedSat = sat;
+  const info = document.getElementById('info');
+  info.classList.add('visible');
+  document.getElementById('sat-name').textContent = sat.name;
+  document.getElementById('sat-meta').textContent = `NORAD ${sat.norad} · ${sat.group}`;
+  // Draw orbit
+  drawOrbit(sat);
+  updateSelectedInfo(currentTime);
+  // Fetch extra catalog data (owner, launch, purpose) if not already loaded
+  if (!sat.extra) {
+    enrichSatellite(sat);
+  } else {
+    renderExtraInfo(sat);
+  }
+}
+
+const GROUP_PURPOSE = {
+  stations: 'Crewed space station / human spaceflight',
+  visual: 'Bright / visually observable satellite',
+  'gps-ops': 'GPS navigation (Global Positioning System)',
+  galileo: 'Galileo navigation constellation (EU)',
+  'glo-ops': 'GLONASS navigation constellation (Russia)',
+  beidou: 'BeiDou navigation constellation (China)',
+  weather: 'Weather / meteorological observation',
+  science: 'Scientific research / Earth observation / astronomy',
+  'last-30-days': 'Recently launched object',
+  starlink: 'Starlink broadband internet communications (SpaceX)',
+  active: 'Active payload',
+  oneweb: 'OneWeb broadband internet communications',
+  iridium: 'Iridium mobile communications',
+};
+
+async function enrichSatellite(sat) {
+  const details = document.getElementById('sat-details');
+  const existing = details.innerHTML;
+  details.innerHTML = existing + '<div class="detail-row"><span>Loading more…</span><span></span></div>';
+  try {
+    const res = await fetch(`https://www.orbitalwiki.com/api/v1/satellites/${sat.norad}`);
+    if (!res.ok) throw new Error(res.status);
+    const json = await res.json();
+    const d = json.data || {};
+    sat.extra = {
+      operator: d.operator || null,
+      country: d.country_code || null,
+      launchDate: d.launch_date || null,
+      status: d.operational_status || null,
+      orbitClass: d.orbit_class || null,
+      objectClass: d.object_class || null,
+      apogee: d.apogee_km,
+      perigee: d.perigee_km,
+    };
+  } catch (e) {
+    sat.extra = { error: true };
+  }
+  // Re-render full info
+  updateSelectedInfo(currentTime);
+}
+
+function formatTimeInOrbit(launchDate) {
+  if (!launchDate) return '—';
+  const launch = new Date(launchDate);
+  if (isNaN(launch)) return '—';
+  const now = new Date();
+  const ms = now - launch;
+  const days = Math.floor(ms / (1000 * 60 * 60 * 24));
+  const years = Math.floor(days / 365.25);
+  const remDays = Math.floor(days - years * 365.25);
+  if (years > 0) return `${years} year${years !== 1 ? 's' : ''}, ${remDays} day${remDays !== 1 ? 's' : ''}`;
+  return `${days} day${days !== 1 ? 's' : ''}`;
+}
+
+function getPurpose(sat) {
+  if (GROUP_PURPOSE[sat.group]) return GROUP_PURPOSE[sat.group];
+  const name = (sat.name || '').toUpperCase();
+  if (name.includes('STARLINK')) return 'Starlink broadband internet (SpaceX)';
+  if (name.includes('ONEWEB')) return 'OneWeb broadband internet';
+  if (name.includes('GPS') || name.includes('NAVSTAR')) return 'GPS navigation';
+  if (name.includes('ISS') || name.includes('ZARYA') || name.includes('TIANHE') || name.includes('TIANGONG')) return 'Crewed space station';
+  if (name.includes('HUBBLE')) return 'Space telescope / astronomy';
+  if (name.includes('NOAA') || name.includes('GOES') || name.includes('METEOSAT')) return 'Weather monitoring';
+  return 'Active satellite / payload';
+}
+
+function drawOrbit(sat) {
+  if (orbitLine) scene.remove(orbitLine);
+  const points = [];
+  const periodMin = 1440 / sat.omm.MEAN_MOTION;
+  const steps = 180;
+  const start = new Date(currentTime);
+  for (let i = 0; i <= steps; i++) {
+    const t = new Date(start.getTime() + (i / steps) * periodMin * 60 * 1000);
+    const pv = satellite.propagate(sat.satrec, t);
+    if (!pv || !pv.position) continue;
+    const gmst = satellite.gstime(t);
+    const ecf = satellite.eciToEcf(pv.position, gmst);
+    points.push(new THREE.Vector3(ecf.x * SCALE, ecf.z * SCALE, -ecf.y * SCALE));
+  }
+  if (points.length < 2) return;
+  const geo = new THREE.BufferGeometry().setFromPoints(points);
+  const mat = new THREE.LineBasicMaterial({ color: sat.color, transparent: true, opacity: 0.6 });
+  orbitLine = new THREE.Line(geo, mat);
+  scene.add(orbitLine);
+}
+
+function onPointerDown(e) {
+  if (IS_WIDGET) return; // the widget has no info panel
+  mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+  mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  const intersects = raycaster.intersectObjects(Object.values(groupMeshes).filter(m => m.visible));
+  if (intersects.length > 0) {
+    const hit = intersects[0];
+    const idx = hit.index;
+    const sats = hit.object.userData.satellites;
+    if (sats && sats[idx]) {
+      selectSatellite(sats[idx]);
+    }
+  }
+}
+
+function onPointerMove(e) {
+  // Optional hover highlight later
+}
+
+function searchSats(q) {
+  if (!q || q.length < 2) return;
+  const lower = q.toLowerCase();
+  const found = satellites.find(s =>
+    s.name.toLowerCase().includes(lower) || String(s.norad).includes(q)
+  );
+  if (found) selectSatellite(found);
+}
+
+function onResize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+
+// ===== High-detail satellite imagery =====
+// When you zoom in, real satellite photo "tiles" are laid over the globe,
+// sharper the closer you get, so you can recognise cities, roads and coastlines.
+const TILE_URL = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+const tileLoader = new THREE.TextureLoader();
+tileLoader.setCrossOrigin('anonymous');
+const tileCache = new Map(); // "z/x/y" -> mesh
+const tileGroup = new THREE.Group();
+const MAX_TILES = 250;
+const centerOfScreen = new THREE.Vector2(0, 0);
+const earthSphere = new THREE.Sphere(new THREE.Vector3(), EARTH_RADIUS);
+let lastTileUpdate = 0;
+
+function latLonToVec3(latDeg, lonDeg, r) {
+  const la = THREE.MathUtils.degToRad(latDeg), lo = THREE.MathUtils.degToRad(lonDeg);
+  return new THREE.Vector3(r * Math.cos(la) * Math.cos(lo), r * Math.sin(la), -r * Math.cos(la) * Math.sin(lo));
+}
+function tileRowToLat(y, n) {
+  return THREE.MathUtils.radToDeg(Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))));
+}
+
+function makeTile(z, x, y) {
+  const n = 2 ** z, SEG = 16;
+  const r = EARTH_RADIUS + 0.002 + z * 0.0004; // sharper tiles sit a hair above blurrier ones
+  const pos = [], nor = [], uv = [], idx = [];
+  for (let j = 0; j <= SEG; j++) {
+    const lat = tileRowToLat(y + j / SEG, n);
+    for (let i = 0; i <= SEG; i++) {
+      const lon = (x + i / SEG) / n * 360 - 180;
+      const v = latLonToVec3(lat, lon, r);
+      pos.push(v.x, v.y, v.z);
+      v.normalize(); nor.push(v.x, v.y, v.z);
+      uv.push(i / SEG, 1 - j / SEG);
+    }
+  }
+  for (let j = 0; j < SEG; j++) for (let i = 0; i < SEG; i++) {
+    const a = j * (SEG + 1) + i, b = a + 1, c = a + SEG + 1, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  themeMaterial(mat, null);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.visible = false;
+  mesh.userData = { ready: false, lastUsed: 0 };
+  tileLoader.load(TILE_URL(z, x, y), tex => {
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    mat.map = tex; mat.needsUpdate = true;
+    mesh.userData.ready = true;
+  }, undefined, () => { /* tile missing: the globe underneath still shows */ });
+  tileGroup.add(mesh);
+  return mesh;
+}
+
+function addTileLayer(z, latR, lonR, radius, wanted, now) {
+  if (z < 1) return;
+  const n = 2 ** z;
+  const lat = THREE.MathUtils.clamp(latR, -1.48, 1.48);
+  const cx = Math.floor((lonR / (2 * Math.PI) + 0.5) * n);
+  const cy = Math.floor((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2 * n);
+  for (let dy = -radius; dy <= radius; dy++) {
+    const y = cy + dy;
+    if (y < 0 || y >= n) continue;
+    for (let dx = -radius; dx <= radius; dx++) {
+      const x = (((cx + dx) % n) + n) % n;
+      const key = `${z}/${x}/${y}`;
+      let mesh = tileCache.get(key);
+      if (!mesh) { mesh = makeTile(z, x, y); tileCache.set(key, mesh); }
+      mesh.userData.lastUsed = now;
+      wanted.add(key);
+    }
+  }
+}
+
+function updateDetailTiles(now) {
+  const altitude = camera.position.length() - EARTH_RADIUS; // in globe units (1 unit ≈ 64 km)
+  const z = Math.min(16, Math.floor(Math.log2(3800 / Math.max(altitude, 0.05))));
+  const wanted = new Set();
+  if (z >= 6) {
+    // Find the spot on Earth in the middle of the screen
+    raycaster.setFromCamera(centerOfScreen, camera);
+    const hit = raycaster.ray.intersectSphere(earthSphere, new THREE.Vector3())
+      || camera.position.clone().setLength(EARTH_RADIUS);
+    const latR = Math.asin(THREE.MathUtils.clamp(hit.y / EARTH_RADIUS, -1, 1));
+    const lonR = Math.atan2(-hit.z, hit.x);
+    addTileLayer(z, latR, lonR, 3, wanted, now);      // sharp tiles near the middle
+    addTileLayer(z - 3, latR, lonR, 2, wanted, now);  // softer tiles further out
+  }
+  document.getElementById('imagery-credit').style.display = wanted.size ? '' : 'none';
+  for (const [key, mesh] of tileCache) mesh.visible = wanted.has(key) && mesh.userData.ready;
+  // Forget old tiles so memory doesn't fill up
+  if (tileCache.size > MAX_TILES) {
+    const old = [...tileCache].filter(([k]) => !wanted.has(k))
+      .sort((a, b) => a[1].userData.lastUsed - b[1].userData.lastUsed)
+      .slice(0, tileCache.size - MAX_TILES);
+    for (const [key, mesh] of old) {
+      tileGroup.remove(mesh);
+      mesh.geometry.dispose();
+      if (mesh.material.map) mesh.material.map.dispose();
+      mesh.material.dispose();
+      tileCache.delete(key);
+    }
+  }
+}
+
+// Zooming and dragging slow down near the ground so you don't overshoot
+function adjustCameraForAltitude() {
+  const altitude = camera.position.length() - EARTH_RADIUS;
+  const dist = camera.position.distanceTo(controls.target);
+  controls.zoomSpeed = THREE.MathUtils.clamp(2.9 * altitude / dist, 0.01, 1);
+  controls.rotateSpeed = THREE.MathUtils.clamp(altitude * 0.003, 0.0005, 1);
+  const near = THREE.MathUtils.clamp(altitude * 0.1, 0.005, 0.1);
+  if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
+  atmosphere.visible = altitude > 5;
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const now = performance.now();
+  const dt = (now - lastFrame) / 1000;
+  lastFrame = now;
+  fps = fps * 0.9 + (1 / dt) * 0.1;
+  if (Math.floor(now / 500) % 2 === 0) {
+    document.getElementById('fps').textContent = `${Math.round(fps)} fps`;
+  }
+
+  if (!paused) {
+    currentTime = new Date(currentTime.getTime() + dt * 1000 * timeMultiplier);
+  }
+  document.getElementById('time-display').textContent = currentTime.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+
+  updateSatellites(currentTime);
+  adjustCameraForAltitude();
+  if (now - lastTileUpdate > 250) { lastTileUpdate = now; updateDetailTiles(now); }
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+init();
+</script>
+</body>
+</html>
